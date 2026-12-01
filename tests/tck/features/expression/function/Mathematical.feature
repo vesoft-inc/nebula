@@ -26,3 +26,10 @@ Feature: Mathematical function Expression
       return [bit_and(5,true),bit_or(2,1.3),bit_xor("5",1)] as error_test
       """
     Then a SemanticError should be raised at runtime: Type error `bit_and(5,true)'
+
+  Scenario: abs integer overflow
+    When executing query:
+      """
+      YIELD abs(-9223372036854775807 - 1) AS v
+      """
+    Then a SemanticError should be raised at runtime: result of abs(-9223372036854775808) cannot be represented as an integer
