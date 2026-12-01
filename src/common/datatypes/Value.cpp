@@ -8,6 +8,7 @@
 #include <folly/hash/Hash.h>
 #include <glog/logging.h>
 
+#include <cctype>
 #include <memory>
 #include <string>
 #include <utility>
@@ -35,6 +36,19 @@ const Value Value::kNullOutOfRange(NullType::OUT_OF_RANGE);
 
 const uint64_t Value::kEmptyNullType = Value::Type::__EMPTY__ | Value::Type::NULLVALUE;
 const uint64_t Value::kNumericType = Value::Type::INT | Value::Type::FLOAT;
+
+namespace {
+
+bool isEndOfNumericString(const std::string& str, const char* pEnd) {
+  if (pEnd != str.c_str()) {
+    while (std::isspace(static_cast<unsigned char>(*pEnd))) {
+      ++pEnd;
+    }
+  }
+  return *pEnd == '\0';
+}
+
+}  // namespace
 
 Value::Value(Value&& rhs) noexcept : type_(Value::Type::__EMPTY__) {
   memcpy(reinterpret_cast<void*>(this), reinterpret_cast<const void*>(&rhs), sizeof(*this));
@@ -1689,7 +1703,7 @@ Value Value::toFloat() const {
       const auto& str = getStr();
       char* pEnd;
       double val = strtod(str.c_str(), &pEnd);
-      if (*pEnd != '\0') {
+      if (!isEndOfNumericString(str, pEnd)) {
         return Value::kNullValue;
       }
       return val;
@@ -1737,7 +1751,7 @@ Value Value::toInt() const {
                      isSciNotation)  // if the string contains '.' or 'e' or 'E', parse as a double
                         ? int64_t(strtod(str.c_str(), &pEnd))        // string representing double
                         : int64_t(strtoll(str.c_str(), &pEnd, 10));  // string representing int
-      if (*pEnd != '\0') {
+      if (!isEndOfNumericString(str, pEnd)) {
         return Value::kNullValue;
       }
 

@@ -444,6 +444,10 @@ TEST_F(FunctionManagerTest, functionCall) {
     TEST_FUNCTION(toFloat, {true}, Value::kNullBadType);
     TEST_FUNCTION(toFloat, {false}, Value::kNullBadType);
     TEST_FUNCTION(toFloat, {"3.14"}, 3.14);
+    TEST_FUNCTION(toFloat, {" 3.14"}, 3.14);
+    TEST_FUNCTION(toFloat, {"3.14 "}, 3.14);
+    TEST_FUNCTION(toFloat, {" 3.14 "}, 3.14);
+    TEST_FUNCTION(toFloat, {"3 .14"}, Value::kNullValue);
     TEST_FUNCTION(toFloat, {"false "}, Value::kNullValue);
     TEST_FUNCTION(toFloat, {Value::kNullValue}, Value::kNullValue);
   }
@@ -453,6 +457,13 @@ TEST_F(FunctionManagerTest, functionCall) {
     TEST_FUNCTION(toInteger, {true}, Value::kNullBadType);
     TEST_FUNCTION(toInteger, {false}, Value::kNullBadType);
     TEST_FUNCTION(toInteger, {"1"}, 1);
+    TEST_FUNCTION(toInteger, {" 42"}, 42);
+    TEST_FUNCTION(toInteger, {"42 "}, 42);
+    TEST_FUNCTION(toInteger, {" 42 "}, 42);
+    TEST_FUNCTION(toInteger, {"+42 "}, 42);
+    TEST_FUNCTION(toInteger, {"-42 "}, -42);
+    TEST_FUNCTION(toInteger, {"4 2"}, Value::kNullValue);
+    TEST_FUNCTION(toInteger, {"42abc"}, Value::kNullValue);
     TEST_FUNCTION(toInteger, {"false "}, Value::kNullValue);
     TEST_FUNCTION(toInteger, {Value::kNullValue}, Value::kNullValue);
   }

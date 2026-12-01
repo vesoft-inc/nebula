@@ -44,6 +44,14 @@ Feature: TypeConversion Expression
       | [1.0, 3.14, NULL, 3.14, NULL] |
     When executing query:
       """
+      YIELD [toFloat(" 3.14"), toFloat("3.14 "), toFloat(" 3.14 "),
+      toFloat("3 .14"), toFloat("3.14abc")] AS yield_toFloat_whitespace
+      """
+    Then the result should be, in any order:
+      | yield_toFloat_whitespace       |
+      | [3.14, 3.14, 3.14, NULL, NULL] |
+    When executing query:
+      """
       UNWIND [1, 3.14, "trUe", "3.14", null] AS b
       RETURN toFloat(b) AS unwind_toFloat
       """
@@ -70,6 +78,15 @@ Feature: TypeConversion Expression
     Then the result should be, in any order:
       | yield_toInteger                          |
       | [1, 3, NULL, 3, NULL, 1000, 1000, 15000] |
+    When executing query:
+      """
+      YIELD [toInteger(" 42"), toInteger("42 "), toInteger(" 42 "),
+      toInteger("+42 "), toInteger("-42 "), toInteger("4 2"),
+      toInteger("42abc")] AS yield_toInteger_whitespace
+      """
+    Then the result should be, in any order:
+      | yield_toInteger_whitespace        |
+      | [42, 42, 42, 42, -42, NULL, NULL] |
     When executing query:
       """
       UNWIND [1, 3.14, "trUe", "3.14", null] AS b
