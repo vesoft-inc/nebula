@@ -104,6 +104,8 @@ std::unordered_map<std::string, std::vector<Value>> FunctionManagerTest::args_ =
     {"neg_int", {-1}},
     {"neg_float", {-1.1}},
     {"int64_min", {std::numeric_limits<int64_t>::min()}},
+    {"int64_min_plus_one", {std::numeric_limits<int64_t>::min() + 1}},
+    {"int64_max", {std::numeric_limits<int64_t>::max()}},
     {"rand", {1, 10}},
     {"one", {-1.2}},
     {"two", {2, 4}},
@@ -262,6 +264,8 @@ TEST_F(FunctionManagerTest, functionCall) {
     TEST_FUNCTION(abs, args_["int"], 4);
     TEST_FUNCTION(abs, args_["float"], 1.1);
     TEST_FUNCTION(abs, args_["int64_min"], Value::kNullOverflow);
+    TEST_FUNCTION(abs, args_["int64_min_plus_one"], std::numeric_limits<int64_t>::max());
+    TEST_FUNCTION(abs, args_["int64_max"], std::numeric_limits<int64_t>::max());
   }
   {
     TEST_FUNCTION(bit_and, args_["two"], 0);
