@@ -178,6 +178,19 @@ TEST_F(FoldConstantExprVisitorTest, TestFoldFunction) {
   }
 }
 
+TEST_F(FoldConstantExprVisitorTest, TestAbsInt64MinOverflow) {
+  auto expr = fnExpr("abs", {minusExpr(constantExpr(-9223372036854775807), constantExpr(1))});
+  FoldConstantExprVisitor visitor(pool);
+  expr->accept(&visitor);
+  ASSERT_TRUE(visitor.canBeFolded());
+
+  visitor.fold(expr);
+  auto expected = Status::SemanticError(
+      "result of abs(-9223372036854775808) cannot be represented as an integer");
+  ASSERT_FALSE(visitor.ok());
+  ASSERT_EQ(std::move(visitor).status(), expected);
+}
+
 TEST_F(FoldConstantExprVisitorTest, TestFoldFailed) {
   // function call
   {

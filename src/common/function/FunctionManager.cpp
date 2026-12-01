@@ -12,6 +12,7 @@
 #include <boost/algorithm/string.hpp>
 #include <boost/algorithm/string/replace.hpp>
 #include <cstdint>
+#include <limits>
 
 #include "FunctionUdfManager.h"
 #include "common/base/Base.h"
@@ -510,7 +511,11 @@ FunctionManager::FunctionManager() {
           return Value::kNullValue;
         }
         case Value::Type::INT: {
-          return std::abs(args[0].get().getInt());
+          auto value = args[0].get().getInt();
+          if (value == std::numeric_limits<int64_t>::min()) {
+            return Value::kNullOverflow;
+          }
+          return std::abs(value);
         }
         case Value::Type::FLOAT: {
           return std::abs(args[0].get().getFloat());
