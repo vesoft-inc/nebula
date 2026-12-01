@@ -1241,6 +1241,22 @@ TEST(Value, TypeCast) {
     EXPECT_EQ(Value::Type::FLOAT, vf.type());
     EXPECT_EQ(vf.getFloat(), std::numeric_limits<double_t>::max());
 
+    // String with whitespace
+    vf = Value(" 3.14").toFloat();
+    EXPECT_EQ(Value::Type::FLOAT, vf.type());
+    EXPECT_EQ(vf.getFloat(), 3.14);
+
+    vf = Value("3.14 ").toFloat();
+    EXPECT_EQ(Value::Type::FLOAT, vf.type());
+    EXPECT_EQ(vf.getFloat(), 3.14);
+
+    vf = Value(" 3.14 ").toFloat();
+    EXPECT_EQ(Value::Type::FLOAT, vf.type());
+    EXPECT_EQ(vf.getFloat(), 3.14);
+
+    vf = Value("3 .14").toFloat();
+    EXPECT_EQ(Value::kNullValue, vf);
+
     // Invalid string
     vf = Value("12abc").toFloat();
     EXPECT_EQ(Value::kNullValue, vf);
@@ -1308,6 +1324,30 @@ TEST(Value, TypeCast) {
 
     vi = Value("-9223372036854775809").toInt();
     EXPECT_EQ(Value::kNullOverflow, vi);
+
+    // String with whitespace
+    vi = Value(" 42").toInt();
+    EXPECT_EQ(Value::Type::INT, vi.type());
+    EXPECT_EQ(42, vi.getInt());
+
+    vi = Value("42 ").toInt();
+    EXPECT_EQ(Value::Type::INT, vi.type());
+    EXPECT_EQ(42, vi.getInt());
+
+    vi = Value(" 42 ").toInt();
+    EXPECT_EQ(Value::Type::INT, vi.type());
+    EXPECT_EQ(42, vi.getInt());
+
+    vi = Value("+42 ").toInt();
+    EXPECT_EQ(Value::Type::INT, vi.type());
+    EXPECT_EQ(42, vi.getInt());
+
+    vi = Value("-42 ").toInt();
+    EXPECT_EQ(Value::Type::INT, vi.type());
+    EXPECT_EQ(-42, vi.getInt());
+
+    vi = Value("4 2").toInt();
+    EXPECT_EQ(Value::kNullValue, vi);
 
     // Invalid string
     vi = Value("12abc").toInt();
