@@ -23,6 +23,7 @@ meta::MetaHttpReplaceHostHandler* gHandler = nullptr;
 kvstore::KVStore* gKVStore = nullptr;
 std::set<HostAddr> gHosts;
 std::set<HostAddr> dumpHosts(kvstore::KVStore* kvstore);
+std::set<HostAddr> dumpPartitionHosts(kvstore::KVStore* kvstore);
 
 class MetaHttpReplaceHandlerTestEnv : public ::testing::Environment {
  public:
@@ -55,6 +56,12 @@ class MetaHttpReplaceHandlerTestEnv : public ::testing::Environment {
       gHandler->init(gKVStore);
       return gHandler;
     });
+    router.post("/migration/replace").handler([&](nebula::web::PathParams&&) {
+      gHandler = new meta::MetaHttpReplaceHostHandler(
+          meta::MetaHttpReplaceHostHandler::Mode::kMigration);
+      gHandler->init(gKVStore);
+      return gHandler;
+    });
     auto status = webSvc_->start();
     ASSERT_TRUE(status.ok()) << status;
   }
@@ -78,6 +85,11 @@ class MetaHttpReplaceHandlerTestEnv : public ::testing::Environment {
 
 StatusOr<std::string> silentCurl(const std::string& path) {
   auto command = folly::stringPrintf("/usr/bin/curl -Gs \"%s\"", path.c_str());
+  return nebula::ProcessUtils::runCommand(command.c_str());
+}
+
+StatusOr<std::string> silentPostCurl(const std::string& path) {
+  auto command = folly::stringPrintf("/usr/bin/curl -s -X POST \"%s\"", path.c_str());
   return nebula::ProcessUtils::runCommand(command.c_str());
 }
 
@@ -209,6 +221,63 @@ TEST(MetaHttpReplaceHandlerTest, ReplacePart) {
     EXPECT_EQ(host.size(), 1);
     EXPECT_EQ(host.front(), sTo);
   }
+}
+
+TEST(MetaHttpReplaceHandlerTest, MigrationReplaceHost) {
+  HostAddr sFrom{"2", 2};
+  HostAddr sTo{"77.77.77.77", 7777};
+
+  std::set<HostAddr> beforeUpdate = dumpPartitionHosts(gKVStore);
+  ASSERT_EQ(beforeUpdate.count(sFrom), 1);
+  std::set<HostAddr> afterUpdate(beforeUpdate);
+  afterUpdate.erase(sFrom);
+  afterUpdate.insert(sTo);
+
+  {
+    // [space] and [part] are not supported by the migration interface
+    static const char* tmp =
+        "http://127.0.0.1:%d/migration/replace?from=%s&to=%s&space=test_space";
+    auto url = folly::stringPrintf(
+        tmp, FLAGS_ws_http_port, sFrom.toString().c_str(), sTo.toString().c_str());
+    silentPostCurl(url);
+    EXPECT_EQ(dumpPartitionHosts(gKVStore), beforeUpdate);
+  }
+
+  {
+    // happy path
+    static const char* tmp = "http://127.0.0.1:%d/migration/replace?from=%s&to=%s";
+    auto url = folly::stringPrintf(
+        tmp, FLAGS_ws_http_port, sFrom.toString().c_str(), sTo.toString().c_str());
+    silentPostCurl(url);
+    EXPECT_EQ(dumpPartitionHosts(gKVStore), afterUpdate);
+  }
+}
+
+std::set<HostAddr> dumpPartitionHosts(kvstore::KVStore* kvstore) {
+  std::vector<GraphSpaceID> allSpaceId;
+  const auto& spacePrefix = MetaKeyUtils::spacePrefix();
+  std::unique_ptr<kvstore::KVIterator> iter;
+  auto kvRet = kvstore->prefix(kDefaultSpaceId, kDefaultPartId, spacePrefix, &iter);
+  EXPECT_EQ(kvRet, nebula::cpp2::ErrorCode::SUCCEEDED);
+  while (iter->valid()) {
+    allSpaceId.emplace_back(MetaKeyUtils::spaceId(iter->key()));
+    iter->next();
+  }
+
+  std::set<HostAddr> hosts;
+  for (const auto& spaceId : allSpaceId) {
+    const auto& partPrefix = MetaKeyUtils::partPrefix(spaceId);
+    kvRet = kvstore->prefix(kDefaultSpaceId, kDefaultPartId, partPrefix, &iter);
+    EXPECT_EQ(kvRet, nebula::cpp2::ErrorCode::SUCCEEDED);
+    while (iter->valid()) {
+      auto addrs = MetaKeyUtils::parsePartVal(iter->val());
+      for (auto& addr : addrs) {
+        hosts.insert(addr);
+      }
+      iter->next();
+    }
+  }
+  return hosts;
 }
 
 std::set<HostAddr> dumpHosts(kvstore::KVStore* kvstore) {

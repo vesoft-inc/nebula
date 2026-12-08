@@ -8,6 +8,8 @@
 
 #include <proxygen/httpserver/RequestHandler.h>
 
+#include <cstdint>
+
 #include "common/base/Base.h"
 #include "common/thread/GenericThreadPool.h"
 #include "kvstore/KVStore.h"
@@ -32,7 +34,18 @@ class MetaHttpReplaceHostHandler : public proxygen::RequestHandler {
   FRIEND_TEST(MetaHttpReplaceHandlerTest, FooTest);
 
  public:
-  MetaHttpReplaceHostHandler() = default;
+  /**
+   * @brief The handler works in two modes.
+   *        kReplace is used by the legacy /replace interface, which replaces the host
+   *        in both the partition table and the zone table, and accepts the optional
+   *        [space] and [part] arguments.
+   *        kMigration is used by /migration/replace for cross-cluster data migration,
+   *        which only accepts [from] and [to] and replaces the host in the partition
+   *        table atomically.
+   */
+  enum class Mode : uint8_t { kReplace, kMigration };
+
+  explicit MetaHttpReplaceHostHandler(Mode mode = Mode::kReplace) : mode_(mode) {}
 
   void init(nebula::kvstore::KVStore* kvstore);
 
@@ -64,6 +77,7 @@ class MetaHttpReplaceHostHandler : public proxygen::RequestHandler {
   HostAddr hostTo_;
   std::optional<GraphSpaceID> spaceId_;
   std::optional<PartitionID> partId_;
+  Mode mode_{Mode::kReplace};
   nebula::kvstore::KVStore* kvstore_;
 };
 

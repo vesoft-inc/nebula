@@ -230,6 +230,12 @@ nebula::Status initWebService(nebula::WebService* svc, nebula::kvstore::KVStore*
     handler->init(kvstore);
     return handler;
   });
+  router.post("/migration/replace").handler([kvstore](PathParams&&) {
+    auto handler = new nebula::meta::MetaHttpReplaceHostHandler(
+        nebula::meta::MetaHttpReplaceHostHandler::Mode::kMigration);
+    handler->init(kvstore);
+    return handler;
+  });
 #ifndef BUILD_STANDALONE
   return svc->start();
 #else
