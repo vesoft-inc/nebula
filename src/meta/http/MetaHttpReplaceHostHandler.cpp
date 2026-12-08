@@ -12,7 +12,10 @@
 #include "common/network/NetworkUtils.h"
 #include "common/process/ProcessUtils.h"
 #include "common/thread/GenericThreadPool.h"
+#include "common/time/WallClock.h"
 #include "common/utils/MetaKeyUtils.h"
+#include "kvstore/LogEncoder.h"
+#include "meta/ActiveHostsMan.h"
 #include "meta/processors/Common.h"
 #include "webservice/Common.h"
 #include "webservice/WebService.h"
@@ -65,25 +68,35 @@ void MetaHttpReplaceHostHandler::onRequest(std::unique_ptr<HTTPMessage> headers)
   }
   hostTo_ = host.value();
 
-  if (headers->hasQueryParam("space")) {
-    auto spaceName = headers->getQueryParam("space");
-    auto spaceId = getSpaceId(spaceName);
-    if (!nebula::ok(spaceId)) {
+  if (mode_ == Mode::kMigration) {
+    // The migration interface only accepts [from] and [to], selecting a space or
+    // a partition is not supported.
+    if (headers->hasQueryParam("space") || headers->hasQueryParam("part")) {
       err_ = HttpCode::E_ILLEGAL_ARGUMENT;
-      errMsg_ = "Space not found";
+      errMsg_ = "Arguments [space] and [part] are not supported";
       return;
     }
-    spaceId_ = nebula::value(spaceId);
-  }
+  } else {
+    if (headers->hasQueryParam("space")) {
+      auto spaceName = headers->getQueryParam("space");
+      auto spaceId = getSpaceId(spaceName);
+      if (!nebula::ok(spaceId)) {
+        err_ = HttpCode::E_ILLEGAL_ARGUMENT;
+        errMsg_ = "Space not found";
+        return;
+      }
+      spaceId_ = nebula::value(spaceId);
+    }
 
-  if (headers->hasQueryParam("part")) {
-    try {
-      partId_ = folly::to<PartitionID>(headers->getQueryParam("part"));
-    } catch (std::exception& e) {
-      LOG(INFO) << e.what();
-      err_ = HttpCode::E_ILLEGAL_ARGUMENT;
-      errMsg_ = "Illegal part";
-      return;
+    if (headers->hasQueryParam("part")) {
+      try {
+        partId_ = folly::to<PartitionID>(headers->getQueryParam("part"));
+      } catch (std::exception& e) {
+        LOG(INFO) << e.what();
+        err_ = HttpCode::E_ILLEGAL_ARGUMENT;
+        errMsg_ = "Illegal part";
+        return;
+      }
     }
   }
 
@@ -91,7 +104,7 @@ void MetaHttpReplaceHostHandler::onRequest(std::unique_ptr<HTTPMessage> headers)
 }
 
 void MetaHttpReplaceHostHandler::onBody(std::unique_ptr<folly::IOBuf>) noexcept {
-  // Do nothing, we only support GET
+  // Do nothing, the arguments are passed by the query string.
 }
 
 void MetaHttpReplaceHostHandler::onEOM() noexcept {
@@ -112,7 +125,13 @@ void MetaHttpReplaceHostHandler::onEOM() noexcept {
       break;
   }
 
-  if (replaceHostInPart(hostFrom_, hostTo_) && replaceHostInZone(hostFrom_, hostTo_)) {
+  // For migration, the host is only replaced in the partition table. For the
+  // legacy interface, the host is also replaced in the zone table.
+  bool updateSucceed = replaceHostInPart(hostFrom_, hostTo_);
+  if (updateSucceed && mode_ == Mode::kReplace) {
+    updateSucceed = replaceHostInZone(hostFrom_, hostTo_);
+  }
+  if (updateSucceed) {
     LOG(INFO) << "Replace Host in partition and zone successfully";
     ResponseBuilder(downstream_)
         .status(WebServiceUtils::to(HttpStatusCode::OK),
@@ -166,7 +185,10 @@ bool MetaHttpReplaceHostHandler::replaceHostInPart(const HostAddr& ipv4From,
   }
   LOG(INFO) << "AllSpaceId.size()=" << allSpaceId.size();
 
-  std::vector<nebula::kvstore::KV> data;
+  // Apply the partition replacement, the leader removal and the last-update-time
+  // update atomically in a single batch.
+  auto batchHolder = std::make_unique<kvstore::BatchHolder>();
+
   for (const auto& spaceId : allSpaceId) {
     std::string partPrefix;
     if (!partId_.has_value()) {
@@ -192,18 +214,53 @@ bool MetaHttpReplaceHostHandler::replaceHostInPart(const HostAddr& ipv4From,
         }
       }
       if (needUpdate) {
-        data.emplace_back(iter->key(), MetaKeyUtils::partVal(partHosts));
+        batchHolder->put(iter->key().str(), MetaKeyUtils::partVal(partHosts));
       }
       iter->next();
     }
   }
 
+  // Remove the leaders hosted on the old host, so that a new leader can be
+  // elected after the host is replaced.
+  for (const auto& spaceId : allSpaceId) {
+    auto leaderPrefix = MetaKeyUtils::leaderPrefix(spaceId);
+    std::unique_ptr<kvstore::KVIterator> leaderIter;
+    auto leaderRet =
+        kvstore_->prefix(kDefaultSpaceId, kDefaultPartId, leaderPrefix, &leaderIter);
+    if (leaderRet != nebula::cpp2::ErrorCode::SUCCEEDED) {
+      errMsg_ = folly::stringPrintf("Can't get leader prefix=%s", leaderPrefix.c_str());
+      LOG(INFO) << errMsg_;
+      return false;
+    }
+
+    while (leaderIter->valid()) {
+      HostAddr leader;
+      TermID term;
+      nebula::cpp2::ErrorCode code;
+      std::tie(leader, term, code) = MetaKeyUtils::parseLeaderValV3(leaderIter->val());
+      if (code == nebula::cpp2::ErrorCode::SUCCEEDED && leader == ipv4From) {
+        batchHolder->remove(leaderIter->key().str());
+      }
+      leaderIter->next();
+    }
+  }
+
+  // Update the last-update-time.
+  auto timeInMilliSec = time::WallClock::fastNowInMilliSec();
+  LastUpdateTimeMan::update(batchHolder.get(), timeInMilliSec);
+
   bool updateSucceed{false};
   folly::Baton<true, std::atomic> baton;
-  kvstore_->asyncMultiPut(
-      kDefaultSpaceId, kDefaultPartId, std::move(data), [&](nebula::cpp2::ErrorCode code) {
+  auto batch = kvstore::encodeBatchValue(batchHolder->getBatch());
+  kvstore_->asyncAppendBatch(
+      kDefaultSpaceId,
+      kDefaultPartId,
+      std::move(batch),
+      [&](nebula::cpp2::ErrorCode code) {
         updateSucceed = (code == nebula::cpp2::ErrorCode::SUCCEEDED);
-        errMsg_ = folly::stringPrintf("Write to kvstore failed, %s , %d", __func__, __LINE__);
+        if (!updateSucceed) {
+          errMsg_ = folly::stringPrintf("Write to kvstore failed, %s , %d", __func__, __LINE__);
+        }
         baton.post();
       });
   baton.wait();
