@@ -9,6 +9,7 @@
 
 #include "common/base/Base.h"
 #include "common/thread/NamedThread.h"
+#include "common/time/detail/TscCalibration.h"
 
 namespace nebula {
 namespace time {
@@ -56,14 +57,18 @@ uint64_t TscHelper::readTscImpl() {
 }
 
 void TscHelper::calibrate() {
-  auto dur = std::chrono::steady_clock::now() - startMonoTime_;
-  uint64_t tickDiff = readTscImpl() - firstTick_;
-
-  uint64_t ticksPerUSec =
-      tickDiff / std::chrono::duration_cast<std::chrono::microseconds>(dur).count();
-  ticksPerSecFactor_ = 1.0 / ticksPerUSec / 1000000.0;
-  ticksPerMSecFactor_ = 1.0 / ticksPerUSec / 1000.0;
-  ticksPerUSecFactor_ = 1.0 / ticksPerUSec;
+  const auto sample = std::chrono::steady_clock::now();
+  const auto elapsedUs =
+      std::chrono::duration_cast<std::chrono::microseconds>(sample - startMonoTime_).count();
+  const auto scale = TscCalibration::measure(firstTick_, readTscImpl(), elapsedUs);
+  if (!scale) {
+    // Keep the last valid factors. The first sample must initialize them.
+    CHECK_GT(ticksPerUSecFactor_.load(), 0.0) << "Invalid initial TSC sample";
+    return;
+  }
+  ticksPerSecFactor_ = scale->secondsPerTick;
+  ticksPerMSecFactor_ = scale->millisecondsPerTick;
+  ticksPerUSecFactor_ = scale->microsecondsPerTick;
 }
 
 uint64_t TscHelper::ticksToDurationInSec(uint64_t ticks) {
